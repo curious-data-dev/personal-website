@@ -343,24 +343,7 @@ def _generate_daily_digest(conn, date_str: str, provider: str | None = None, mod
     )
     digest_text = _strip_placeholder_sections(digest_text)
 
-    # Convert in-text [N] and [N][M] tags to clickable markdown links
-    import re
-    def _make_links(m):
-        nums = re.findall(r'\d+', m.group(0))
-        parts = []
-        for n_str in nums:
-            n = int(n_str)
-            url = ref_urls.get(n, '#')
-            parts.append(f"[[{n}]]({url})")
-        return ''.join(parts)
-    digest_text = re.sub(r'(?:\[\d+\])+', _make_links, digest_text)
-
-    # Collapse blank lines between consecutive bullet items so they render as
-    # one list block instead of one-item-per-list (renderer splits on \n\n).
-    digest_text = re.sub(r'\n\n(?=[-*] )', '\n', digest_text)
-
-    # Append source footnote with clickable links
-    digest_text += f"\n\n## 📚 Sources\n\n{source_footnote}"
+    digest_text = _finalize_digest_text(digest_text, ref_urls, source_footnote)
 
     if on_progress: on_progress("LLM responded, saving...")
 
@@ -459,24 +442,7 @@ def _generate_youtube_daily_digest(
     )
     digest_text = _strip_placeholder_sections(digest_text)
 
-    # Convert in-text [N] and [N][M] tags to clickable markdown links
-    import re
-    def _make_links(m):
-        nums = re.findall(r'\d+', m.group(0))
-        parts = []
-        for n_str in nums:
-            n = int(n_str)
-            url = ref_urls.get(n, '#')
-            parts.append(f"[[{n}]]({url})")
-        return ''.join(parts)
-    digest_text = re.sub(r'(?:\[\d+\])+', _make_links, digest_text)
-
-    # Collapse blank lines between consecutive bullet items so they render as
-    # one list block instead of one-item-per-list (renderer splits on \n\n).
-    digest_text = re.sub(r'\n\n(?=[-*] )', '\n', digest_text)
-
-    # Append source footnote with clickable links
-    digest_text += f"\n\n## 📚 Sources\n\n{source_footnote}"
+    digest_text = _finalize_digest_text(digest_text, ref_urls, source_footnote)
 
     if on_progress:
         on_progress("LLM responded, saving YouTube digest...")
@@ -554,6 +520,34 @@ def _strip_placeholder_sections(text: str) -> str:
             promote_next = False
         out.append(line)
     return "\n".join(out)
+
+
+def _finalize_digest_text(
+    digest_text: str,
+    ref_urls: dict[int, str],
+    source_footnote: str,
+) -> str:
+    """Turn raw LLM digest output into the final stored markdown.
+
+    Shared by the RSS and YouTube digest generators so the post-processing rules
+    live in exactly one place:
+      1. rewrite in-text [N] and [N][M] tags into clickable [[N]](url) links;
+      2. collapse blank lines between consecutive bullet items so they render
+         as one list block (the renderer splits blocks on blank lines);
+      3. append the auto-generated Sources section.
+    """
+    def _make_links(m: re.Match) -> str:
+        nums = re.findall(r"\d+", m.group(0))
+        parts = []
+        for n_str in nums:
+            n = int(n_str)
+            url = ref_urls.get(n, "#")
+            parts.append(f"[[{n}]]({url})")
+        return "".join(parts)
+
+    digest_text = re.sub(r"(?:\[\d+\])+", _make_links, digest_text)
+    digest_text = re.sub(r"\n\n(?=[-*] )", "\n", digest_text)
+    return digest_text + f"\n\n## 📚 Sources\n\n{source_footnote}"
 
 
 def _format_date_pretty(date_str: str) -> str:

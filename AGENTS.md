@@ -659,6 +659,39 @@ These are DONE — a fresh agent must know they exist and where, to avoid
   EPUBs (both digests exist).
 
 
+### 6.18 Digest prose retune: plain language + newsletter briefs ✅ DONE (2026-12-12, not deployed)
+- **Problem**: `digest/rss_story_extract.md` still carried the original
+  "EXPLAIN LIKE THE READER KNOWS NOTHING" rule ("introduce every …
+  acronym"), so the live **2026-12-10** digest defined even
+  "First Information Report (FIR, the formal record police prepare…)" and
+  expanded SEBI/RBI. Newsletter feeds also padded the digest with one-line stubs
+  from their trailing "in brief" / "quick hits" sections (Bloomberg India
+  Edition, Rundown AI), and promotional items leaked into Key Takeaway ("Free
+  two-day insurance masterclass").
+- **Glossing** (`digest/rss_story_extract.md`, `digest/youtube_story_extract.md`,
+  `digest/merge.md`): replaced by a tiered **PLAIN LANGUAGE, NOT PATRONIZING**
+  rule — use everyday news words as-is (FIR, GDP, police, courts), gloss only
+  jargon that blocks comprehension, or give an institution's *role* in 3-6
+  words; at most one gloss per block. Guard line **"A GLOSS IS AN EXPLANATION,
+  NOT A FACT"** keeps section numbers / figures / dates / names exactly as
+  given — without it the first attempt silently dropped 7 of 14 tracked details.
+- **Newsletter tail briefs**: new **STEP 0.6** in both extract prompts — a block
+  must be "earned" (≥ two distinct sentences of source substance); one-liners
+  collapse into a single `**Other headlines**` block rendered as **bullets**
+  (never semicolons); coverage is mandatory for non-promotional items; no
+  umbrella blocks. `digest/merge.md` gained STRUCTURE step 3 — `## 📰 In Brief`
+  (bullets preserved, excluded from Key Takeaway) plus an explicit exception so
+  STEP 0 DEDUPE never merges that block.
+- **Code**: the duplicated 18-line post-processing (ref-link rewrite / bullet
+  collapse / Sources append) is now `_finalize_digest_text()` in
+  `app/summarizer/service.py`, shared by the RSS and YouTube generators.
+- **Validation** (2026-12-10, offline against a production DB copy): glosses 0,
+  literal `## Sections` 0, `## 📰 In Brief` = 11 bullets with 0 semicolons, FIR
+  unglossed, facts retained, no promo. **152 tests pass.**
+- **Known variance**: sampling at `temperature=0.5` means block counts vary run
+  to run, and a stray gloss was observed in ~1 of 10 runs. The rules bias the
+  model; they do not guarantee identical output.
+
 ## 7. Environment / Config (app/config.py)
 
 Key settings (env-overridable via `.env`):
