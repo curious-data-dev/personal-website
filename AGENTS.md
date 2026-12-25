@@ -7,7 +7,8 @@ workflow. **Read this before doing anything.**
 
 Last updated: 2026-12-25 (**Kindle-only pivot** — website removed, single
 worker container with scheduler, failure-email alerts, daily on-box DB backup,
-rotating logs; implemented locally, NOT committed/deployed — see §6.19).
+rotating logs; implemented, tested locally, and DEPLOYED to the VPS as `a0bcd7b`
+— see §6.19).
 Prior session 2026-10-03 (session 2: **LLM provider overhaul** — one
 `gemini-3.1-flash-lite` model for everything, Groq removed, SQLite-backed
 shared RPM/TPM/RPD limiter across app+worker, `_last_provider`/usage
@@ -669,11 +670,12 @@ These are DONE — a fresh agent must know they exist and where, to avoid
   EPUBs (both digests exist).
 
 
-### 6.19 Kindle-only pivot: no website, single worker, alerts/backups/logs ✅ LOCAL ONLY (2026-12-25, not committed/deployed)
+### 6.19 Kindle-only pivot: no website, single worker, alerts/backups/logs ✅ DEPLOYED (2026-12-25, commit `a0bcd7b`)
 - **Decision**: user only reads the Kindle EPUB; website retired. Option A:
   delete FastAPI web app/templates/static/auth and port 8000; keep SQLite DB
   and digest history; single worker container runs scheduler + pipeline.
-- **What changed** (uncommitted local changes on top of `3da855b`):
+- **What changed** (commit `a0bcd7b`, on top of `3da855b`, pushed to GitHub
+  and pulled on VPS):
   - Deleted `app/main.py` and `app/web/` (routes, templates, static); removed
     `tests/test_read_tracker_routes.py`; web-only deps removed from
     `requirements.txt` (fastapi, uvicorn, jinja2, python-multipart).
@@ -719,9 +721,19 @@ These are DONE — a fresh agent must know they exist and where, to avoid
   `tests/test_pipeline_ops.py`: SMTP 587 STARTTLS, alert toggle/format,
   execute_run alerts for partial/digest failure/missing RSS/Kindle exception/
   catastrophic failure, backup overwrite+prune, missing-source backup, rotating
-  file log, worker scheduler job 06:45). No VPS changes made; deploy waits for
-  user approval (after local verification). VPS currently still runs old
-  `3da855b` app+worker compose.
+  file log, worker scheduler job 06:45). Local worker smoke test (temp DATA_DIR)
+  started cleanly and wrote backup + `worker.log`; local Kindle EPUB dry-run on
+  2026-10-04 produced valid EPUB.
+- **VPS deploy (2026-12-25)**: pre-deploy DB backup
+  `data/aggregator.db.bak-20261225T081711Z-pre-kindle-only` (45.9 MB); VPS pulled
+  `a0bcd7b`; `docker compose up -d --build --remove-orphans` stopped/removed
+  `rss-aggregator`, recreated `migrate` (exited 0) + `worker`. Verified: only
+  `personal-website-worker-1` running, port 8000 has no listener, worker log
+  says `Daily run at 06:45 IST. Next run: 2026-12-26 06:45:00+05:30`, daily
+  backup `data/backups/aggregator-2026-12-25.db` created, fresh worker memory
+  **66.72 MiB** (was app 95.1 + worker 161.8 = ~257 MiB), VPS RSS EPUB dry-run
+  for 2026-12-25 built a valid 9-entry EPUB. Rollback: on VPS checkout
+  `3da855b` and `docker compose up -d --build` (DB schema unchanged).
 
 ### 6.18 Digest prose retune: plain language + newsletter briefs ✅ DONE (2026-12-12, not deployed)
 - **Problem**: `digest/rss_story_extract.md` still carried the original
@@ -800,12 +812,12 @@ applied to Gemini only (DeepSeek ignores it). Every call outcome is recorded in
 ## 8. Deployment (VPS)
 
 - **VPS**: `root@188.245.161.234`, project at `/opt/personal-website`, Docker
-  Compose. Currently (old build `3da855b`) services: `rss-aggregator` (app),
-  `personal-website-worker-1` (worker), one-shot `migrate`. After the §6.19
-  Kindle-only deploy is approved, only `migrate` + worker remain and port 8000
-  is no longer published. Debugging then: `docker compose logs worker`,
-  `data/logs/worker.log`, `sqlite3 data/aggregator.db`, and
-  `data/backups/aggregator-YYYY-MM-DD.db`.
+  Compose. Since 2026-12-25 (§6.19, `a0bcd7b`): only `migrate` (one-shot) +
+  `personal-website-worker-1` (worker) remain; `rss-aggregator` web container
+  is removed and port 8000 is no longer published. Debugging:
+  `docker compose logs worker`, `data/logs/worker.log`,
+  `sqlite3 data/aggregator.db`, and `data/backups/aggregator-YYYY-MM-DD.db`.
+  The pre-pivot commit `3da855b` remains the rollback target.
 - **DB is separate per machine. NEVER copy the local DB over the VPS DB in
   normal operation** (README warning). Exceptions are deliberate, with backup.
   This was done on **2026-08-09** to ship the regenerated Aug 4-8 digests
