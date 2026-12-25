@@ -5,7 +5,10 @@ left off without re-discovering the codebase. It captures architecture, known
 issues, the fixes already implemented (and where), gotchas, and the deploy
 workflow. **Read this before doing anything.**
 
-Last updated: 2026-10-03 (session 2: **LLM provider overhaul** — one
+Last updated: 2026-12-25 (**Kindle-only pivot** — website removed, single
+worker container with scheduler, failure-email alerts, daily on-box DB backup,
+rotating logs; implemented locally, NOT committed/deployed — see §6.19).
+Prior session 2026-10-03 (session 2: **LLM provider overhaul** — one
 `gemini-3.1-flash-lite` model for everything, Groq removed, SQLite-backed
 shared RPM/TPM/RPD limiter across app+worker, `_last_provider`/usage
 instrumentation, run-race fix, validated **0% DeepSeek fallback** — see §6.13.
@@ -29,28 +32,28 @@ regenerated and DEPLOYED to VPS via DB-copy (commit 7280ac9).
 
 A single-user **personal news aggregator** ("RSS Digest"). It scrapes RSS feeds
 + YouTube channels daily, summarizes every article via LLM (Gemini primary,
-Groq/DeepSeek fallback), then produces a **daily digest** that renders as a web
-page. Purpose: read the whole day's news in ~5 minutes; open an original
-article if a story interests you.
+DeepSeek fallback), then produces **daily digests** delivered as **EPUB
+attachments to a Kindle** (no web UI since 2026-12-25). Purpose: read the whole
+day's news on Kindle in ~5 minutes.
 
-Stack: Python, FastAPI (Jinja2), SQLite (single file, zero config),
-APScheduler (daily job), Docker Compose (VPS), trafilatura + Playwright for
-extraction. No Redis/Postgres/Celery — one process, one SQLite file.
+Stack: Python, SQLite (single file, zero config), APScheduler (daily job),
+Docker Compose (VPS: `migrate` + `worker`), trafilatura + Playwright for
+extraction. No Redis/Postgres/Celery — one worker process, one SQLite file.
 
 ## 2. Quick-Start Commands
 
 ```bash
-# Local dev server (Windows PowerShell, from repo root)
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+# Local worker (scheduler + pipeline; no web server) — run from repo root
+.venv/bin/python -m app.worker
 
-# Tests — MUST use a custom basetemp on Windows (see Gotcha #4)
-.\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --basetemp "C:\Users\pc\AppData\Local\Temp\opencode\pytest-basetmp"
+# Tests (macOS uses .venv/bin/pytest; Windows uses .\.venv\Scripts\python.exe + --basetemp, see Gotcha #4)
+.venv/bin/pytest -q -p no:cacheprovider
 
 # Regenerate a specific date's digest (RSS + YouTube) with live LLM calls
-.\.venv\Scripts\python.exe scripts\generate_date_digest.py --date 2026-08-04
+.venv/bin/python scripts/generate_date_digest.py --date 2026-08-04
 
 # Summarize all raw articles, auto-regen digests for affected dates
-.\.venv\Scripts\python.exe scripts\run_summarization_now.py
+.venv/bin/python scripts/run_summarization_now.py
 ```
 
 ## 3. Folder Structure (what matters)
@@ -59,20 +62,27 @@ extraction. No Redis/Postgres/Celery — one process, one SQLite file.
 app/
   config.py            # Settings (env-driven). Many fixes live here.
   database.py          # SQLite schema, migrations, CRUD. Has condensed_summary column.
-  main.py              # FastAPI entry + APScheduler.
+  worker.py            # Single process: APScheduler + durable run loop (no web).
+  orchestration.py     # execute_run(): scrape → transcripts → digests → Kindle.
+  rendering.py         # Markdown → HTML shared by Kindle EPUB (was web/routes.py).
+  backups.py           # Daily on-box SQLite backup + retention (see §6.19).
+  logging_setup.py     # Console + rotating data/logs/worker.log (see §6.19).
+  migrate.py           # Versioned migrations command (Docker one-shot).
   scraper/service.py   # run_scrape() — feed fetch + text extraction.
   scraper/feed_reader.py, article_extractor.py
   summarizer/service.py    # run_summarization() pipeline + digest generation.
   summarizer/llm.py        # call_llm(), rate limiter, retry/fallback logic.
   summarizer/chunker.py    # Map-Reduce chunking.
-  web/routes.py            # FastAPI routes + markdown renderer.
-  web/templates/           # index.html (digest page), etc.
   prompts/manager.py       # PromptManager loads .md prompt templates.
+  notifier/                # Failure alerts (SMTP 587 STARTTLS) — see §6.19.
+    emailer.py             # send_email() plain-text alerts to recipient_email.
+    alerts.py              # send_run_alert() / send_alert().
   kindle/                  # Kindle EPUB delivery (see §6.12).
     service.py             # candidate selection, naming, hash-dedupe, orchestration.
     renderer.py            # digest markdown → self-contained HTML.
     html2epub.py           # vendored HTML→EPUB converter (from Conversion Folder).
     emailer.py             # Gmail SMTP EPUB attachment sender.
+# web/ and main.py were deleted 2026-12-25 (Kindle-only pivot, §6.19).
 prompts/                 # ACTUAL prompt templates used (see §5). Single source.
   README.md              # table: logical name → file → stage → placeholders
   article/               # per-article / per-video summarization (map-reduce)
@@ -659,6 +669,60 @@ These are DONE — a fresh agent must know they exist and where, to avoid
   EPUBs (both digests exist).
 
 
+### 6.19 Kindle-only pivot: no website, single worker, alerts/backups/logs ✅ LOCAL ONLY (2026-12-25, not committed/deployed)
+- **Decision**: user only reads the Kindle EPUB; website retired. Option A:
+  delete FastAPI web app/templates/static/auth and port 8000; keep SQLite DB
+  and digest history; single worker container runs scheduler + pipeline.
+- **What changed** (uncommitted local changes on top of `3da855b`):
+  - Deleted `app/main.py` and `app/web/` (routes, templates, static); removed
+    `tests/test_read_tracker_routes.py`; web-only deps removed from
+    `requirements.txt` (fastapi, uvicorn, jinja2, python-multipart).
+  - Added `app/rendering.py` (moved markdown/TOC/citation helpers out of
+    `app/web/routes.py`); `app/kindle/renderer.py` imports it; `test_markdown.py`
+    import updated.
+  - `app/worker.py`: APScheduler cron (Asia/Kolkata, `SCRAPE_CRON_HOUR:MINUTE`)
+    now lives in the worker and calls `enqueue_daily_run()` → existing durable
+    run queue; `build_scheduler()` exported for tests. Worker runs daily DB
+    backup on startup and after every executed run.
+  - `app/orchestration.py`: propagates digest failures (`summary.digest_failed`)
+    and Kindle delivery issues (exception / failed result / missing or empty
+    RSS digest) into `run.errors` so status becomes `partial`; sends one
+    failure alert via `alerts.send_run_alert()` for `partial` runs and for
+    catastrophic `failed` runs (outer except). YouTube missing a day is NOT an
+    alert (zero-video days are normal).
+  - `app/notifier/emailer.py`: rewritten to generic plain-text `send_email()` on
+    Gmail SMTP **587/STARTTLS** (old port 465 is blocked on VPS); old unused
+    `send_daily_email` removed. `app/notifier/alerts.py`: `send_alert()` /
+    `send_run_alert()` → `settings.recipient_email` (normal email), never raises.
+  - `app/backups.py`: `create_daily_backup()` — SQLite online backup API,
+    overwrites `<data_dir>/backups/aggregator-YYYY-MM-DD.db` (IST day), prunes
+    to `DB_BACKUP_KEEP` (default 7). On-box only by decision.
+  - `app/logging_setup.py`: console + `RotatingFileHandler` at
+    `<data_dir>/logs/worker.log` (`LOG_MAX_BYTES` 10MB, `LOG_BACKUP_COUNT` 7)
+    on the mounted volume so logs survive container recreation.
+  - `app/config.py`: removed `web_username`/`web_password`; added
+    `failure_alerts_enabled` (true), `log_dir`, `log_max_bytes`,
+    `log_backup_count`, `db_backup_dir`, `db_backup_keep` (7). Leftover
+    `WEB_USERNAME`/`WEB_PASSWORD` in `.env` are ignored (`extra="ignore"`).
+  - `docker-compose.yml`: removed `app` service and port 8000; only
+    `migrate` + `worker`. `Dockerfile` CMD is now `python -m app.worker`
+    (no `EXPOSE 8000`).
+  - `README.md` and `.env.example` updated for Kindle-only architecture/settings.
+- **Explicitly NOT implemented (user said not needed)**: status CLI, source
+  management CLI, manual trigger/retry CLI, missed-run catch-up after VPS
+  downtime. Sources remain in SQLite (`sources` table) — edit directly or run an
+  ad-hoc script if the list ever changes. Existing scripts remain as manual
+  levers (`generate_date_digest.py`, `send_kindle_digests.py`,
+  `run_summarization_now.py`).
+- **Local validation (2026-12-25)**: `161 passed` via
+  `.venv/bin/pytest -q -p no:cacheprovider` (11 new tests in
+  `tests/test_pipeline_ops.py`: SMTP 587 STARTTLS, alert toggle/format,
+  execute_run alerts for partial/digest failure/missing RSS/Kindle exception/
+  catastrophic failure, backup overwrite+prune, missing-source backup, rotating
+  file log, worker scheduler job 06:45). No VPS changes made; deploy waits for
+  user approval (after local verification). VPS currently still runs old
+  `3da855b` app+worker compose.
+
 ### 6.18 Digest prose retune: plain language + newsletter briefs ✅ DONE (2026-12-12, not deployed)
 - **Problem**: `digest/rss_story_extract.md` still carried the original
   "EXPLAIN LIKE THE READER KNOWS NOTHING" rule ("introduce every …
@@ -722,6 +786,11 @@ Key settings (env-overridable via `.env`):
 - Kindle: `kindle_email` (`@kindle.com` address), `kindle_enabled = True`,
   `kindle_export_dir = "./data/kindle_exports"` (see §6.12). Sent from
   `gmail_user` using `gmail_app_password`.
+- Kindle-only ops (§6.19, local): `failure_alerts_enabled = True` (alerts to
+  `recipient_email`), `db_backup_keep = 7`, `db_backup_dir = ""` (default
+  `<data_dir>/backups`), `log_dir = ""` (default `<data_dir>/logs`),
+  `log_max_bytes = 10000000`, `log_backup_count = 7`. Web auth config fields
+  removed.
 
 Providers fallback chain: `_ALL_PROVIDERS = ["gemini", "deepseek"]`; primary =
 `llm_provider` (placed first by `call_llm`, then the rest). `model=` override is
@@ -731,8 +800,12 @@ applied to Gemini only (DeepSeek ignores it). Every call outcome is recorded in
 ## 8. Deployment (VPS)
 
 - **VPS**: `root@188.245.161.234`, project at `/opt/personal-website`, Docker
-  Compose. Services: `rss-aggregator` (app), `personal-website-worker-1`
-  (worker), one-shot `migrate`.
+  Compose. Currently (old build `3da855b`) services: `rss-aggregator` (app),
+  `personal-website-worker-1` (worker), one-shot `migrate`. After the §6.19
+  Kindle-only deploy is approved, only `migrate` + worker remain and port 8000
+  is no longer published. Debugging then: `docker compose logs worker`,
+  `data/logs/worker.log`, `sqlite3 data/aggregator.db`, and
+  `data/backups/aggregator-YYYY-MM-DD.db`.
 - **DB is separate per machine. NEVER copy the local DB over the VPS DB in
   normal operation** (README warning). Exceptions are deliberate, with backup.
   This was done on **2026-08-09** to ship the regenerated Aug 4-8 digests
@@ -770,8 +843,13 @@ applied to Gemini only (DeepSeek ignores it). Every call outcome is recorded in
     `scp` it, then on the VPS `git fetch /tmp/k.bundle main && git merge --ff-only
     FETCH_HEAD`. This leaves the VPS commit hash identical to local; GitHub stays
     behind until the user pushes. App-only `.py` changes take effect with
-    `docker compose restart app` (the `./app` dir is bind-mounted); dependency
-    changes need `docker compose up -d --build`.
+    `docker compose restart worker` (the `./app` dir is bind-mounted);
+    dependency/compose changes (like §6.19) need `docker compose up -d --build
+    --remove-orphans` — `--remove-orphans` is REQUIRED after deleting the `app`
+    service so the old `rss-aggregator` container (and its scheduler + port
+    8000) is stopped; otherwise two schedulers could enqueue runs. Historical
+    deploy verified via `curl /health`; after §6.19 there is no health endpoint,
+    use `docker compose ps` + `data/logs/worker.log`.
   - **Outbound SMTP**: port 465 is blocked from the VPS (IPv4 times out, IPv6
     unreachable); 587/STARTTLS works.
 - **Windows → VPS automation**: SSH password auth needs `SSH_ASKPASS` + a temp

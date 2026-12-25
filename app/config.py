@@ -58,6 +58,15 @@ class Settings(BaseSettings):
     # Scheduler
     scrape_cron_hour: int = 8   # 8 AM IST
     scrape_cron_minute: int = 0
+    # Failure alerts (plain-text email via Gmail to recipient_email)
+    failure_alerts_enabled: bool = True
+    # Persistent rotating worker log (empty = <data_dir>/logs)
+    log_dir: str = ""
+    log_max_bytes: int = 10_000_000
+    log_backup_count: int = 7
+    # Daily on-box SQLite backup (empty = <data_dir>/backups)
+    db_backup_dir: str = ""
+    db_backup_keep: int = 7
     # 96h (4-day) window: The Hindu Evening Wrap and other feeds expose items
     # 1-2 days late, so a 48h window let those fall out before being fetched.
     lookback_hours: int = 96
@@ -101,11 +110,11 @@ class Settings(BaseSettings):
     # (feed lag) and thus need regeneration
     stale_digest_window_days: int = 7
 
-    # Web UI auth
-    web_username: str = "admin"
-    web_password: str = "changeme"
-
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
+
+    # NOTE: web_username / web_password were removed when the website was
+    # retired (Kindle-only pivot). Leftover WEB_USERNAME/WEB_PASSWORD entries
+    # in .env are ignored (extra="ignore").
 
 
 settings = Settings()

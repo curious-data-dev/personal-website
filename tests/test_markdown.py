@@ -1,7 +1,7 @@
 """Unit tests for markdown rendering: _make_anchor and render_markdown."""
 
 import pytest
-from app.web.routes import (
+from app.rendering import (
     _make_anchor,
     render_markdown,
     extract_toc,

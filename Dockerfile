@@ -40,6 +40,5 @@ COPY . .
 # Ensure data directory
 RUN mkdir -p /app/data
 
-EXPOSE 8000
-
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Single worker process: scheduler + durable Kindle pipeline (no web server).
+CMD ["python", "-m", "app.worker"]

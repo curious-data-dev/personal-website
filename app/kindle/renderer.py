@@ -10,10 +10,7 @@ from html import escape
 
 def build_digest_html(digest: dict, digest_type: str, title: str) -> str:
     """Return a complete, self-contained HTML document for one digest."""
-    # Imported lazily: app.web.routes imports the summarizer/scraper services,
-    # so a top-level import here would create an import cycle once the Kindle
-    # service is pulled in by the daily job.
-    from app.web.routes import render_markdown
+    from app.rendering import render_markdown
 
     if digest_type == "youtube":
         footer = (
